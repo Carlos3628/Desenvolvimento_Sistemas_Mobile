@@ -2,10 +2,9 @@
 import 'package:flutter/material.dart';
 // Importa utilitários de formatação de entrada (usado para aceitar só números no telefone)
 import 'package:flutter/services.dart';
-// Importa o modelo Usuario para instanciar o novo usuário
-import '../models/usuario.dart';
-// Importa o AuthService para salvar o usuário e checar duplicidade
+// Importa o AuthService para salvar o usuário e o perfil no Firebase
 import '../services/auth_service.dart';
+import 'lista_jogos_view.dart';
 
 class CadastroUsuarioView extends StatefulWidget {
   const CadastroUsuarioView({super.key});
@@ -25,6 +24,9 @@ class _CadastroUsuarioViewState extends State<CadastroUsuarioView> {
   final _senhaController = TextEditingController();
   final _confirmarSenhaController = TextEditingController();
 
+  // Variável para controlar o estado de loading e evitar múltiplos cliques
+  bool _carregando = false;
+
   // Libera os controladores da memória ao sair da tela
   @override
   void dispose() {
@@ -36,39 +38,42 @@ class _CadastroUsuarioViewState extends State<CadastroUsuarioView> {
     super.dispose();
   }
 
-  // Função executada ao clicar em "Cadastrar"
-  void _cadastrar() {
-    // Só continua se TODOS os validators dos campos retornarem null (sem erros)
+  // Função executada ao clicar em "Cadastrar" (Blindada contra loops e travamentos)
+  void _cadastrar() async {
     if (_formKey.currentState!.validate()) {
-      // Cria o objeto Usuario com os dados digitados
-      final novoUsuario = Usuario(
-        login: _loginController.text.trim(),
-        email: _emailController.text.trim(),
-        telefone: _telefoneController.text.trim(),
-        senha: _senhaController.text,
-      );
+      if (_carregando) return;
+      setState(() => _carregando = true);
 
-      // Envia para o AuthService; retorna 'false' se o ID de Login já estiver em uso
-      final sucesso = AuthService.cadastrar(novoUsuario);
+      try {
+        await AuthService.cadastrar(
+          login: _loginController.text.trim(),
+          email: _emailController.text.trim(),
+          telefone: _telefoneController.text.trim(),
+          senha: _senhaController.text,
+        );
 
-      if (!sucesso) {
+        if (!mounted) return;
+
+        // Sucesso absoluto: Limpa a tela e vai direto para a Home
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (context) => ListaJogosView()),
+          (route) => false,
+        );
+      } catch (e) {
+        if (!mounted) return;
+
+        // OBRIGATÓRIO: Destrava o carregamento para o botão não ficar rodando para sempre
+        setState(() => _carregando = false);
+
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Esse ID de Login já está cadastrado!'),
+          SnackBar(
+            content: Text('Falha ao cadastrar: ${e.toString()}'),
             backgroundColor: Colors.redAccent,
+            duration: const Duration(seconds: 5),
           ),
         );
-        return; // Para a execução sem fechar a tela
       }
-
-      // Exibe confirmação verde e volta para a tela de login
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Usuário cadastrado com sucesso! Faça login para entrar.'),
-          backgroundColor: Colors.green,
-        ),
-      );
-      Navigator.pop(context); // Fecha a tela de cadastro e retorna ao Login
     }
   }
 
@@ -125,7 +130,7 @@ class _CadastroUsuarioViewState extends State<CadastroUsuarioView> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Logo da serpente um pouco menor para acomodar os 5 campos
+                      // Logo da serpente um pouco menor para acomodar os campos
                       SizedBox(
                         width: 85,
                         height: 85,
@@ -168,14 +173,13 @@ class _CadastroUsuarioViewState extends State<CadastroUsuarioView> {
                       // Campo: E-mail (validado com expressão regular - Regex)
                       TextFormField(
                         controller: _emailController,
-                        keyboardType: TextInputType.emailAddress, // Abre teclado com '@' no celular
+                        keyboardType: TextInputType.emailAddress,
                         style: const TextStyle(color: Colors.black87, fontSize: 14),
                         decoration: _estiloInput('E-mail...'),
                         validator: (val) {
                           if (val == null || val.trim().isEmpty) {
                             return 'Informe seu e-mail';
                           }
-                          // Regex que verifica o padrão texto@dominio.extensao
                           final emailRegex = RegExp(
                             r'^[\w\.-]+@([\w-]+\.)+[\w-]{2,4}$',
                           );
@@ -190,10 +194,10 @@ class _CadastroUsuarioViewState extends State<CadastroUsuarioView> {
                       // Campo: Telefone (só aceita números e exige 10 ou 11 dígitos)
                       TextFormField(
                         controller: _telefoneController,
-                        keyboardType: TextInputType.phone, // Abre teclado numérico no celular
+                        keyboardType: TextInputType.phone,
                         inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly, // Bloqueia letras e símbolos
-                          LengthLimitingTextInputFormatter(11), // Trava em no máximo 11 dígitos
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(11),
                         ],
                         style: const TextStyle(color: Colors.black87, fontSize: 14),
                         decoration: _estiloInput('Telefone (com DDD)...'),
@@ -245,12 +249,12 @@ class _CadastroUsuarioViewState extends State<CadastroUsuarioView> {
                       ),
                       const SizedBox(height: 22),
 
-                      // Botão Cadastrar
+                      // Botão Cadastrar (com indicador de loading se estiver processando)
                       SizedBox(
-                        width: 130,
+                        width: 140,
                         height: 38,
                         child: OutlinedButton(
-                          onPressed: _cadastrar,
+                          onPressed: _carregando ? null : _cadastrar,
                           style: OutlinedButton.styleFrom(
                             backgroundColor: Colors.black,
                             foregroundColor: Colors.white,
@@ -260,17 +264,26 @@ class _CadastroUsuarioViewState extends State<CadastroUsuarioView> {
                             ),
                             padding: EdgeInsets.zero,
                           ),
-                          child: const Text(
-                            'Cadastrar',
-                            style: TextStyle(fontSize: 14),
-                          ),
+                          child: _carregando
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text(
+                                  'Cadastrar',
+                                  style: TextStyle(fontSize: 14),
+                                ),
                         ),
                       ),
                       const SizedBox(height: 16),
 
                       // Link para voltar ao Login sem cadastrar
                       GestureDetector(
-                        onTap: () => Navigator.pop(context),
+                        onTap: _carregando ? null : () => Navigator.pop(context),
                         child: const Text(
                           'Já tem conta? Entrar',
                           style: TextStyle(

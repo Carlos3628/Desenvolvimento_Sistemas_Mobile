@@ -1,8 +1,8 @@
 // Importa os componentes visuais do Flutter
 import 'package:flutter/material.dart';
-// Importa o modelo Jogo
-import '../models/jogo.dart';
-// Importa o serviço que centraliza o CRUD dos jogos
+// Importa o Cloud Firestore para escutar a lista de jogos em tempo real (StreamBuilder)
+import 'package:cloud_firestore/cloud_firestore.dart';
+// Importa o serviço que centraliza o CRUD dos jogos no Firestore e Storage
 import '../services/jogo_service.dart';
 // Importa a tela de cadastro/edição de jogos
 import 'cadastro_jogo_view.dart';
@@ -15,44 +15,29 @@ class ListaJogosView extends StatefulWidget {
 }
 
 class _ListaJogosViewState extends State<ListaJogosView> {
-  // CREATE: Abre a tela de cadastro e aguarda o retorno de um novo Jogo
+  // CREATE: Abre a tela de cadastro para adicionar um novo jogo na nuvem
   Future<void> _irParaCadastro() async {
-    final novoJogo = await Navigator.push<Jogo>(
+    await Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const CadastroJogoView()),
     );
-
-    // Se o usuário salvou (não clicou em cancelar), adiciona no JogoService e atualiza a tela
-    if (novoJogo != null) {
-      setState(() {
-        JogoService.adicionar(novoJogo);
-      });
-    }
   }
 
-  // UPDATE: Abre a mesma tela de cadastro, mas passando o jogo atual para edição
-  Future<void> _editarJogo(int index) async {
-    final jogoAtualizado = await Navigator.push<Jogo>(
+  // UPDATE: Abre a tela de cadastro passando o ID do documento e os dados atuais para edição
+  Future<void> _editarJogo(String jogoId, Map<String, dynamic> dados) async {
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => CadastroJogoView(
-          jogoParaEditar: JogoService.jogos[index],
+          jogoIdParaEditar: jogoId,
+          dadosParaEditar: dados,
         ),
       ),
     );
-
-    // Se o usuário confirmou a edição, atualiza o registro no JogoService e redesenha a lista
-    if (jogoAtualizado != null) {
-      setState(() {
-        JogoService.atualizar(index, jogoAtualizado);
-      });
-    }
   }
 
-  // DELETE: Exibe um diálogo de confirmação antes de remover o jogo definitivamente
-  void _confirmarExclusao(int index) {
-    final nomeJogo = JogoService.jogos[index].nome;
-
+  // DELETE: Exibe um diálogo de confirmação antes de remover o jogo do Firestore
+  void _confirmarExclusao(String jogoId, String nomeJogo) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -64,18 +49,14 @@ class _ListaJogosViewState extends State<ListaJogosView> {
           style: const TextStyle(color: Colors.white70),
         ),
         actions: [
-          // Botão Cancelar: apenas fecha o alerta
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancelar', style: TextStyle(color: Colors.white70)),
           ),
-          // Botão Excluir: chama o JogoService.excluir, atualiza a tela e fecha o alerta
           TextButton(
-            onPressed: () {
-              setState(() {
-                JogoService.excluir(index);
-              });
-              Navigator.pop(ctx);
+            onPressed: () async {
+              await JogoService.excluirJogo(jogoId);
+              if (ctx.mounted) Navigator.pop(ctx);
             },
             child: const Text('Excluir', style: TextStyle(color: Colors.redAccent)),
           ),
@@ -85,8 +66,15 @@ class _ListaJogosViewState extends State<ListaJogosView> {
   }
 
   // READ: Abre um modal com todas as informações do jogo clicado + botões Editar e Excluir
-  void _abrirDetalhes(int index) {
-    final jogo = JogoService.jogos[index];
+  void _abrirDetalhes(String jogoId, Map<String, dynamic> dados) {
+    final nome = dados['nome'] ?? '';
+    final genero = dados['genero'] ?? '';
+    final desenvolvedora = dados['desenvolvedora'] ?? '';
+    final plataforma = dados['plataforma'] ?? '';
+    final avaliacao = dados['avaliacao'] ?? '';
+    final classificacao = dados['classificacao'] ?? '';
+    final dataLancamento = dados['dataLancamento'] ?? '';
+    final imagemUrl = dados['imagemUrl'];
 
     showDialog(
       context: context,
@@ -97,19 +85,18 @@ class _ListaJogosViewState extends State<ListaJogosView> {
           side: const BorderSide(color: Color(0xFFD32F2F), width: 1.5),
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400), // Limita a largura em telas grandes (Web)
+          constraints: const BoxConstraints(maxWidth: 400),
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Cabeçalho do modal com nome do jogo e botão 'X' para fechar
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Expanded(
                       child: Text(
-                        jogo.nome,
+                        nome,
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 22,
@@ -126,13 +113,12 @@ class _ListaJogosViewState extends State<ListaJogosView> {
                   ],
                 ),
                 const SizedBox(height: 16),
-
-                // Exibe a capa enviada por upload (Image.memory) ou ícone padrão se não houver capa
+                // Exibe a capa via URL do Storage ou ícone padrão
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: jogo.imagemBytes != null
-                      ? Image.memory(
-                          jogo.imagemBytes!,
+                  child: imagemUrl != null
+                      ? Image.network(
+                          imagemUrl,
                           width: 140,
                           height: 140,
                           fit: BoxFit.cover,
@@ -149,25 +135,20 @@ class _ListaJogosViewState extends State<ListaJogosView> {
                         ),
                 ),
                 const SizedBox(height: 20),
-
-                // Linhas de detalhes usando o widget auxiliar _linhaDetalhe
-                _linhaDetalhe('Gênero', jogo.genero),
-                _linhaDetalhe('Desenvolvedora', jogo.desenvolvedora),
-                _linhaDetalhe('Plataforma', jogo.plataforma),
-                _linhaDetalhe('Avaliação', '${jogo.avaliacao} / 10'),
-                _linhaDetalhe('Classificação', jogo.classificacao),
-                _linhaDetalhe('Lançamento', jogo.dataLancamento),
-
+                _linhaDetalhe('Gênero', genero),
+                _linhaDetalhe('Desenvolvedora', desenvolvedora),
+                _linhaDetalhe('Plataforma', plataforma),
+                _linhaDetalhe('Avaliação', '$avaliacao / 10'),
+                _linhaDetalhe('Classificação', classificacao),
+                _linhaDetalhe('Lançamento', dataLancamento),
                 const SizedBox(height: 24),
-
-                // Botões de ação (Editar e Excluir) lado a lado
                 Row(
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () {
-                          Navigator.pop(ctx); // Fecha o modal de detalhes
-                          _editarJogo(index); // Abre a tela de edição
+                          Navigator.pop(ctx);
+                          _editarJogo(jogoId, dados);
                         },
                         icon: const Icon(Icons.edit, size: 18),
                         label: const Text('Editar'),
@@ -185,8 +166,8 @@ class _ListaJogosViewState extends State<ListaJogosView> {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () {
-                          Navigator.pop(ctx); // Fecha o modal de detalhes
-                          _confirmarExclusao(index); // Abre o alerta de confirmação
+                          Navigator.pop(ctx);
+                          _confirmarExclusao(jogoId, nome);
                         },
                         icon: const Icon(Icons.delete_outline, size: 18),
                         label: const Text('Excluir'),
@@ -210,7 +191,6 @@ class _ListaJogosViewState extends State<ListaJogosView> {
     );
   }
 
-  // Widget auxiliar que formata cada linha "Rótulo: Valor" dentro do modal de detalhes
   Widget _linhaDetalhe(String rotulo, String valor) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -238,7 +218,6 @@ class _ListaJogosViewState extends State<ListaJogosView> {
     );
   }
 
-  // Widget auxiliar do botão circular "+" para adicionar novos jogos
   Widget _botaoAdicionar() {
     return Padding(
       padding: const EdgeInsets.only(top: 16, bottom: 24),
@@ -263,14 +242,10 @@ class _ListaJogosViewState extends State<ListaJogosView> {
 
   @override
   Widget build(BuildContext context) {
-    // Busca a lista atualizada de jogos diretamente do JogoService
-    final jogos = JogoService.jogos;
-
     return Scaffold(
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Fundo degradê vermelho escuro
           Container(
             decoration: const BoxDecoration(
               gradient: RadialGradient(
@@ -284,14 +259,23 @@ class _ListaJogosViewState extends State<ListaJogosView> {
             ),
           ),
           SafeArea(
-            // Se a lista estiver vazia, mostra o aviso centralizado + botão '+'; senão, mostra a lista
-            child: jogos.isEmpty
-                ? Center(
+            // StreamBuilder corrigido (sem o '>>' duplicado)
+            child: StreamBuilder<QuerySnapshot>(
+              stream: JogoService.buscarJogosStream() as Stream<QuerySnapshot>?,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: Colors.redAccent),
+                  );
+                }
+
+                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                  return Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         const Text(
-                          'Nenhum jogo cadastrado ainda.',
+                          'Nenhum jogo cadastrado na nuvem.',
                           style: TextStyle(
                             color: Colors.white70,
                             fontSize: 16,
@@ -301,90 +285,99 @@ class _ListaJogosViewState extends State<ListaJogosView> {
                         _botaoAdicionar(),
                       ],
                     ),
-                  )
-                // ListView.builder constrói os cards sob demanda (melhor performance)
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 28),
-                    itemCount: jogos.length + 1, // +1 para renderizar o botão '+' no final da lista
-                    itemBuilder: (context, index) {
-                      // Quando chega no último índice, exibe o botão '+'
-                      if (index == jogos.length) {
-                        return _botaoAdicionar();
-                      }
+                  );
+                }
 
-                      final jogo = jogos[index];
+                final docs = snapshot.data!.docs;
 
-                      // Card clicável de cada jogo
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 20),
-                        child: Material(
-                          color: const Color(0xFF22272B),
-                          child: InkWell(
-                            onTap: () => _abrirDetalhes(index), // Abre o modal ao clicar no card
-                            child: Container(
-                              height: 92,
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  // Miniatura da capa à esquerda
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: jogo.imagemBytes != null
-                                        ? Image.memory(
-                                            jogo.imagemBytes!,
-                                            width: 72,
-                                            height: 72,
-                                            fit: BoxFit.cover,
-                                          )
-                                        : Container(
-                                            width: 72,
-                                            height: 72,
-                                            color: Colors.grey.shade800,
-                                            child: const Icon(
-                                              Icons.videogame_asset,
-                                              color: Colors.white54,
-                                            ),
-                                          ),
-                                  ),
-                                  const SizedBox(width: 16),
-                                  // Nome e resumo do jogo à direita
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          jogo.nome,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis, // Coloca '...' se o nome for muito grande
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 19,
-                                            fontWeight: FontWeight.w500,
+                return ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 28),
+                  itemCount: docs.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index == docs.length) {
+                      return _botaoAdicionar();
+                    }
+
+                    final doc = docs[index];
+                    final dados = doc.data() as Map<String, dynamic>;
+                    final jogoId = doc.id;
+
+                    final nome = dados['nome'] ?? '';
+                    final genero = dados['genero'] ?? '';
+                    final desenvolvedora = dados['desenvolvedora'] ?? '';
+                    final dataLancamento = dados['dataLancamento'] ?? '';
+                    final imagemUrl = dados['imagemUrl'];
+
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 20),
+                      child: Material(
+                        color: const Color(0xFF22272B),
+                        child: InkWell(
+                          onTap: () => _abrirDetalhes(jogoId, dados),
+                          child: Container(
+                            height: 92,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: imagemUrl != null
+                                      ? Image.network(
+                                          imagemUrl,
+                                          width: 72,
+                                          height: 72,
+                                          fit: BoxFit.cover,
+                                        )
+                                      : Container(
+                                          width: 72,
+                                          height: 72,
+                                          color: Colors.grey.shade800,
+                                          child: const Icon(
+                                            Icons.videogame_asset,
+                                            color: Colors.white54,
                                           ),
                                         ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          'Gênero: ${jogo.genero} - Ano: ${jogo.dataLancamento} - Desenvolvedora: ${jogo.desenvolvedora}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11.5,
-                                          ),
+                                ),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        nome,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 19,
+                                          fontWeight: FontWeight.w500,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Gênero: $genero - Ano: $dataLancamento - Desenvolvedora: $desenvolvedora',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ],
       ),

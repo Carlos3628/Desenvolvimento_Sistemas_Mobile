@@ -1,32 +1,70 @@
-// Importa a classe modelo 'Jogo' para manipular a lista de jogos
-import '../models/jogo.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'auth_service.dart';
 
-// Classe de serviço que gerencia todas as operações de CRUD dos jogos
 class JogoService {
-  // Lista privada e estática que funciona como o "banco de dados" em memória do catálogo
-  static final List<Jogo> _jogos = [];
+  static final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  // READ (Leitura): getter que devolve a lista de jogos de forma segura (somente leitura) para as telas exibirem
-  static List<Jogo> get jogos => List.unmodifiable(_jogos);
-
-  // CREATE (Criação): recebe um novo objeto Jogo e adiciona ao final da lista
-  static void adicionar(Jogo jogo) {
-    _jogos.add(jogo);
+  static dynamic get referenciaJogos {
+    final user = AuthService.usuarioAtual;
+    if (user == null) return null;
+    return _db.collection('usuarios').doc(user.uid).collection('jogos');
   }
 
-  // UPDATE (Atualização): substitui o jogo na posição 'index' pelos novos dados editados
-  static void atualizar(int index, Jogo jogoAtualizado) {
-    // Garante que o índice existe na lista antes de tentar alterar (evita erro de índice inválido)
-    if (index >= 0 && index < _jogos.length) {
-      _jogos[index] = jogoAtualizado;
+  static dynamic buscarJogosStream() {
+    return referenciaJogos?.snapshots();
+  }
+
+  static Future<void> salvarJogo({
+    String? jogoId,
+    required String nome,
+    required String genero,
+    required String desenvolvedora,
+    required String avaliacao,
+    required String plataforma,
+    required String classificacao,
+    required String dataLancamento,
+    Uint8List? imagemBytes,
+  }) async {
+    final ref = referenciaJogos;
+    if (ref == null) return;
+
+    var docRef = (jogoId == null || jogoId.isEmpty) 
+        ? ref.doc() 
+        : ref.doc(jogoId);
+
+    String? imageUrl;
+
+    // Se houver imagem selecionada, convertemos para Base64 para salvar direto no Firestore (sem Storage pago!)
+    if (imagemBytes != null) {
+      String base64Image = base64Encode(imagemBytes);
+      imageUrl = 'data:image/jpeg;base64,$base64Image';
+    }
+
+    final Map<String, dynamic> dados = {
+      'nome': nome,
+      'genero': genero,
+      'desenvolvedora': desenvolvedora,
+      'avaliacao': avaliacao,
+      'plataforma': plataforma,
+      'classificacao': classificacao,
+      'dataLancamento': dataLancamento,
+      if (imageUrl != null) 'imagemUrl': imageUrl,
+      'atualizadoEm': FieldValue.serverTimestamp(),
+    };
+
+    if (jogoId == null || jogoId.isEmpty) {
+      dados['criadoEm'] = FieldValue.serverTimestamp();
+      await docRef.set(dados);
+    } else {
+      await docRef.update(dados);
     }
   }
 
-  // DELETE (Exclusão): remove o jogo da lista pela sua posição ('index')
-  static void excluir(int index) {
-    // Verifica se o índice é válido antes de remover
-    if (index >= 0 && index < _jogos.length) {
-      _jogos.removeAt(index);
-    }
+  static Future<void> excluirJogo(String jogoId) async {
+    final ref = referenciaJogos;
+    if (ref == null) return;
+    await ref.doc(jogoId).delete();
   }
 }

@@ -1,6 +1,6 @@
 // Importa os componentes visuais padrão do Flutter
 import 'package:flutter/material.dart';
-// Importa o serviço de autenticação para validar o login e a senha
+// Importa o serviço de autenticação do Firebase
 import '../services/auth_service.dart';
 // Importa a tela de listagem de jogos (destino após login bem-sucedido)
 import 'lista_jogos_view.dart';
@@ -16,48 +16,48 @@ class LoginView extends StatefulWidget {
 }
 
 class _LoginViewState extends State<LoginView> {
-  // Controladores que capturam o que o usuário digita nos campos de login e senha
-  final _loginController = TextEditingController();
+  // Controladores que capturam o que o usuário digita nos campos de e-mail e senha
+  final _emailController = TextEditingController();
   final _senhaController = TextEditingController();
 
   // Libera a memória RAM dos controladores quando a tela é destruída
   @override
   void dispose() {
-    _loginController.dispose();
+    _emailController.dispose();
     _senhaController.dispose();
     super.dispose();
   }
 
-  // Função executada ao clicar no botão "Entrar"
-  void _entrar() {
-    // Captura o login removendo espaços extras e a senha exata
-    final login = _loginController.text.trim();
+  // Função executada ao clicar no botão "Entrar" (Integrada ao Firebase Auth)
+  void _entrar() async {
+    final email = _emailController.text.trim();
     final senha = _senhaController.text;
 
     // Verifica se algum dos dois campos está vazio
-    if (login.isEmpty || senha.isEmpty) {
-      // Exibe um aviso (SnackBar) na parte inferior da tela
+    if (email.isEmpty || senha.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Preencha o ID de Login e a Senha.'),
+          content: Text('Preencha o e-mail e a senha.'),
           backgroundColor: Colors.orange,
         ),
       );
-      return; // Interrompe a execução da função
+      return;
     }
 
-    // Consulta o AuthService para verificar se o login e a senha existem na lista de usuários
-    if (AuthService.autenticar(login, senha)) {
-      // pushReplacement substitui a tela de login pela lista de jogos (impede voltar pro login no botão "voltar")
+    try {
+      // Chama o Firebase Authentication para autenticar o usuário
+      await AuthService.autenticar(email, senha);
+
+      // Se der certo, substitui a tela de login pela lista de jogos na nuvem
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(builder: (context) => const ListaJogosView()),
       );
-    } else {
-      // Se as credenciais não baterem, exibe uma mensagem de erro em vermelho
+    } catch (e) {
+      // Se as credenciais estiverem erradas ou o usuário não existir
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('ID de Login ou senha incorretos!'),
+          content: Text('E-mail ou senha incorretos!'),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -66,7 +66,6 @@ class _LoginViewState extends State<LoginView> {
 
   // Função executada ao clicar no link "Cadastre-se"
   void _irParaCadastroUsuario() {
-    // Navigator.push empilha a tela de cadastro por cima da tela de login (permite voltar)
     Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const CadastroUsuarioView()),
@@ -76,64 +75,62 @@ class _LoginViewState extends State<LoginView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // Stack empilha o fundo, a película escura e o card central um sobre o outro
       body: Stack(
-        fit: StackFit.expand, // Ocupa 100% da largura e altura da tela
+        fit: StackFit.expand,
         children: [
           // Camada 1: Imagem de fundo salva na pasta assets/
           Image.asset(
             'assets/fundo_login.jpg',
-            fit: BoxFit.cover, // Cobre toda a tela sem distorcer a imagem
+            fit: BoxFit.cover,
           ),
-          // Camada 2: Película preta com 25% de opacidade para melhorar o contraste do card
+          // Camada 2: Película preta com opacidade
           Container(
             color: Colors.black.withOpacity(0.25),
           ),
           // Camada 3: Card centralizado
           Center(
-            // Permite rolar a tela caso o teclado do celular cubra os campos
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 24),
               child: Container(
-                width: 320, // Largura fixa do card de login
+                width: 320,
                 padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 36),
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.88), // Fundo preto quase opaco
-                  borderRadius: BorderRadius.circular(32), // Cantos bem arredondados
+                  color: Colors.black.withOpacity(0.88),
+                  borderRadius: BorderRadius.circular(32),
                   border: Border.all(
-                    color: const Color(0xFFD32F2F), // Borda vermelha
+                    color: const Color(0xFFD32F2F),
                     width: 2.5,
                   ),
                 ),
-                // Organiza logo, inputs e botões em coluna vertical
                 child: Column(
-                  mainAxisSize: MainAxisSize.min, // Ocupa apenas a altura necessária
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Caixa da logo da serpente ampliada com Transform.scale
+                    // Logo da serpente
                     SizedBox(
                       width: 130,
                       height: 130,
                       child: Transform.scale(
-                        scale: 1.8, // Dá zoom no PNG sem aumentar o espaço ocupado no layout
+                        scale: 1.8,
                         child: Image.asset(
                           'assets/logo_serpente.png',
                           fit: BoxFit.contain,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 36), // Espaçamento vertical
+                    const SizedBox(height: 36),
 
-                    // Campo de texto: ID de Login
+                    // Campo de texto: E-mail (necessário para o Firebase Auth)
                     SizedBox(
                       height: 44,
                       child: TextField(
-                        controller: _loginController, // Liga ao controlador de login
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
                         style: const TextStyle(color: Colors.black87, fontSize: 14),
                         decoration: InputDecoration(
-                          hintText: 'ID de Login...',
+                          hintText: 'E-mail...',
                           hintStyle: const TextStyle(color: Colors.black87, fontSize: 14),
                           filled: true,
-                          fillColor: Colors.white, // Fundo branco em formato de pílula
+                          fillColor: Colors.white,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(30),
@@ -148,8 +145,8 @@ class _LoginViewState extends State<LoginView> {
                     SizedBox(
                       height: 44,
                       child: TextField(
-                        controller: _senhaController, // Liga ao controlador de senha
-                        obscureText: true, // Esconde os caracteres digitados com bolinhas
+                        controller: _senhaController,
+                        obscureText: true,
                         style: const TextStyle(color: Colors.black87, fontSize: 14),
                         decoration: InputDecoration(
                           hintText: 'Senha...',
@@ -166,12 +163,12 @@ class _LoginViewState extends State<LoginView> {
                     ),
                     const SizedBox(height: 28),
 
-                    // Botão "Entrar" com fundo preto e borda branca
+                    // Botão "Entrar"
                     SizedBox(
                       width: 110,
                       height: 38,
                       child: OutlinedButton(
-                        onPressed: _entrar, // Chama a função de autenticação
+                        onPressed: _entrar,
                         style: OutlinedButton.styleFrom(
                           backgroundColor: Colors.black,
                           foregroundColor: Colors.white,
@@ -189,16 +186,16 @@ class _LoginViewState extends State<LoginView> {
                     ),
                     const SizedBox(height: 20),
 
-                    // GestureDetector torna o texto "Cadastre-se" clicável
+                    // Link Cadastre-se
                     GestureDetector(
                       onTap: _irParaCadastroUsuario,
                       child: const Text(
                         'Cadastre-se',
                         style: TextStyle(
-                          color: Color(0xFFD4AF37), // Cor dourada/amarela
+                          color: Color(0xFFD4AF37),
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
-                          decoration: TextDecoration.underline, // Sublinhado
+                          decoration: TextDecoration.underline,
                           decorationColor: Color(0xFFD4AF37),
                         ),
                       ),
